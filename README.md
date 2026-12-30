@@ -1,8 +1,35 @@
 # Odometry oracle
 
-Measures where a robot really went, with a ceiling camera and a board of AprilTags on the robot, to
-tune its odometry. It only reads from the robot. It has been
-tested against a robot simulator, not yet with a real robot.
+![A phone on the ceiling looks down at a board of tags on a robot. Its pictures and the robot's odometry both go to the server, which compares them and offers logs, an MCP interface and a web page.](docs/overview.svg)
+
+A robot estimates its position from its wheels and gyro. This **odometry** is always somewhat wrong: a wheel is
+slightly smaller than configured, or it slips. The robot can't tell, because it has nothing better to compare with.
+
+Odometry oracle gives it something better. A phone on the ceiling watches a board of tags on the robot
+and measures where the robot **really** went. The server also reads where the robot **thinks** it went, and shows the
+difference, so that you can tune the odometry and check that it improved.
+
+**In:**
+
+- **Camera localization:** an iPhone sends pictures over the local network. The server finds the board in each and works out
+  its position and heading. Nothing needs installing on the phone.
+- **Robot odometry:** any `Pose2d` or `Pose3d` that an FRC robot publishes over NetworkTables. It only listens: it never writes
+  to the robot or drives it.
+
+**Out:**
+
+- **Detailed logs** of each run, with the camera's and the robot's positions on one clock. They come as JSON lines, and as a
+  WPILOG file for AdvantageScope.
+- **An MCP interface,** so that an agent can start and stop runs, read the differences and suggest what to change.
+- **A web page** with the live picture, the controls, and a table of how far the odometry was off in each run.
+
+**How far along it is:** tested against a robot simulator with drawn pictures, where it found a 2% wheel size error to within
+0.03%. It hasn't been used with a real robot yet.
+
+The board has 7 x 5 AprilTags (36h11, ids 0-34), 40 mm wide and 50 mm apart, with double borders and black 10 mm squares at
+their corners. It looks like a ChArUco board, but is read as separate AprilTags. For another board, change `server/board.py`.
+
+## Start it
 
     ./run.sh    # build, start, and print the address to open
 

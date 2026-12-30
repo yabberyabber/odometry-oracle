@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 520" role="img" aria-labelledby="t d">
+<title id="t">How odometry-oracle works</title>
+<desc id="d">A phone on the ceiling looks down at a board of tags on a robot. The camera's pictures and the robot's odometry both go to the server, which compares them and offers logs, an MCP interface and a web page.</desc>
+<style>text{font-family:system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#1d2733}.b{font-size:17px;font-weight:600}.s{font-size:14px;fill:#465464}.c{fill:#1c62b8;font-size:14px;font-weight:600}.o{fill:#a84f00;font-size:14px;font-weight:600}</style>
+<defs>
+<marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#1c62b8"/></marker>
+<marker id="m2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#a84f00"/></marker>
+<marker id="m3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#465464"/></marker>
+</defs>
+<rect width="1080" height="520" rx="14" fill="#fff"/>
+<rect x="24" y="40" width="370" height="14" fill="#c3cbd4"/><text x="30" y="30" class="s">Ceiling</text>
+<path d="M209 82L62 446H356z" fill="#1c62b8" opacity=".1"/>
+<rect x="164" y="54" width="90" height="20" rx="5" fill="#1d2733"/><rect x="201" y="74" width="16" height="8" rx="2" fill="#1c62b8"/>
+<text x="30" y="100" class="b">Phone camera</text><text x="30" y="120" class="s">looks straight down</text>
+<rect x="138" y="346" width="142" height="22" fill="#fff" stroke="#111" stroke-width="2"/><rect x="146" y="352" width="12" height="10" fill="#111"/><rect x="164" y="352" width="12" height="10" fill="#111"/><rect x="182" y="352" width="12" height="10" fill="#111"/><rect x="200" y="352" width="12" height="10" fill="#111"/><rect x="218" y="352" width="12" height="10" fill="#111"/><rect x="236" y="352" width="12" height="10" fill="#111"/><rect x="254" y="352" width="12" height="10" fill="#111"/>
+<rect x="119" y="368" width="180" height="50" rx="6" fill="#5b6b7c"/><text x="209" y="399" text-anchor="middle" style="fill:#fff" class="b">Robot</text>
+<circle cx="150" cy="428" r="18" fill="#1d2733"/><circle cx="268" cy="428" r="18" fill="#1d2733"/><circle cx="150" cy="428" r="6" fill="#c3cbd4"/><circle cx="268" cy="428" r="6" fill="#c3cbd4"/>
+<rect x="24" y="446" width="370" height="10" fill="#c3cbd4"/><text x="30" y="476" class="s">Floor</text>
+<text x="209" y="316" text-anchor="middle" class="b">ChArUco-style board</text><text x="209" y="335" text-anchor="middle" class="s">of AprilTags, on top</text>
+<path d="M254 64H440V190H508" fill="none" stroke="#1c62b8" stroke-width="3" marker-end="url(#m1)"/>
+<path d="M299 393H440V310H508" fill="none" stroke="#a84f00" stroke-width="3" marker-end="url(#m2)"/>
+<text x="450" y="98" class="c">Pictures, over WebRTC:</text><text x="450" y="117" class="c">where the robot really is</text>
+<text x="450" y="394" class="o">Odometry, over NetworkTables:</text><text x="450" y="413" class="o">where the robot thinks it is</text>
+<rect x="510" y="150" width="220" height="200" rx="10" fill="#eef3f9" stroke="#1d2733" stroke-width="2"/><text x="526" y="178" class="b">odometry-oracle</text><text x="526" y="200" class="s">Finds the board in each</text><text x="526" y="220" class="s">picture, puts both paths</text><text x="526" y="240" class="s">on one clock, and</text><text x="526" y="260" class="s">compares them</text>
+<text x="526" y="318" class="b">Odometry − camera</text>
+<path d="M730 250H765V94H808M765 250H808M765 250V406H808" fill="none" stroke="#465464" stroke-width="3" marker-end="url(#m3)"/>
+<path d="M765 94H808" stroke="#465464" stroke-width="3" marker-end="url(#m3)"/><path d="M765 250H808" stroke="#465464" stroke-width="3" marker-end="url(#m3)"/>
+<rect x="810" y="44" width="246" height="100" rx="10" fill="#f7f8fa" stroke="#8794a3" stroke-width="2"/><text x="826" y="72" class="b">Detailed logs</text><text x="826" y="94" class="s">Both paths, for each run</text><text x="826" y="114" class="s">(JSON lines, AdvantageScope)</text>
+<rect x="810" y="200" width="246" height="100" rx="10" fill="#f7f8fa" stroke="#8794a3" stroke-width="2"/><text x="826" y="228" class="b">MCP interface</text><text x="826" y="250" class="s">Agents start runs and</text><text x="826" y="270" class="s">read the differences</text>
+<rect x="810" y="356" width="246" height="100" rx="10" fill="#f7f8fa" stroke="#8794a3" stroke-width="2"/><text x="826" y="384" class="b">Web page</text><text x="826" y="406" class="s">Live picture, controls, and</text><text x="826" y="426" class="s">the difference for each run</text>
+</svg>
