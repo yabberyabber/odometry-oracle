@@ -29,6 +29,30 @@ difference, so that you can tune the odometry and check that it improved.
 The board has 7 x 5 AprilTags (36h11, ids 0-34), 40 mm wide and 50 mm apart, with double borders and black 10 mm squares at
 their corners. It looks like a ChArUco board, but is read as separate AprilTags. For another board, change `server/board.py`.
 
+## Why not just use Limelights mounted on the robot?
+
+Use them too: they do a different job. A Limelight tells the robot where it is anywhere on the field, live, while it's
+moving. That's what you want in a match. Odometry oracle covers a few square metres and works best with a robot that stops
+at each end. In exchange, it's a better ruler for tuning:
+
+- **Easier geometry.** A camera looking straight down sees the robot's movement as movement across the picture, which
+  cameras measure well. A camera on the robot has to judge its distance to a tag, which they measure less well, and
+  increasingly so with distance.
+- **Heading errors don't grow into position errors.** To a camera on the robot, being wrong by 0.5° about a tag 3 m away
+  looks like 26 mm of movement.
+- **Less to get right first.** A Limelight's field position also depends on where it's mounted on the robot and where every
+  tag is on the field. Here, neither matters for a straight run.
+- **Independent of the robot.** Some Limelight modes, such as MegaTag2, take the heading from the robot's own gyro, so
+  they can't be used to check that gyro.
+
+Better odometry also helps your Limelights, because the robot relies on it between sightings and when no tags are in view.
+You can even pick a vision-based pose as the topic and measure that against the ceiling camera.
+
+**When you don't need this:** to tune only the wheel diameter, a long straight drive and a tape measure work well. The
+oracle adds heading, the whole path and quick repeats.
+
+We haven't yet compared the two side by side.
+
 ## Start it
 
     ./run.sh    # build, start, and print the address to open
