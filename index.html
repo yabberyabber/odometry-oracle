@@ -23,7 +23,7 @@
 <h1>Odometry oracle camera</h1>
 <div id="link" class="say" role="status">Starting…</div>
 <div class="see"><video id="video" playsinline muted autoplay></video><svg preserveAspectRatio="none"><polygon id="outline"/></svg></div>
-<button id="go">Start camera</button><button id="test">Send test pictures</button><button id="reset">Restart steadiness</button><button id="save">Save picture</button>
+<button id="go">Start camera</button><button id="stop">Stop camera</button><button id="test">Send test pictures</button><button id="reset">Restart steadiness</button><button id="save">Save picture</button>
 <br><select id="cameras" hidden aria-label="Camera"></select>
 <div id="say" class="say" role="status">Tap Start camera and allow access.</div>
 <table id="numbers"></table>
@@ -72,6 +72,7 @@ async function connect(sdp) {
           channel = pipe;
           say(`Connected to the laptop at ${code.get('a')}.`, 'good', 'link');
           pending.splice(0).forEach(send);
+          tell();
           // After a restart the laptop still answers the browser's own checks, so ask over the channel.
           beat = setInterval(() => {
             if (pipe.bufferedAmount < queued) heard = Date.now();
@@ -80,6 +81,7 @@ async function connect(sdp) {
             else if (pipe.readyState === 'open') pipe.send('{"type":"ping"}');
           }, 2000);
         } else if (m.type === 'result' && waiting?.id === m.id) waiting.done(m);
+        else if (m.type === 'do') obey(m);
         else if (m.type === 'saved') { $('save').textContent = m.name ? 'Saved' : 'No picture yet'; setTimeout(() => $('save').textContent = 'Save picture', 1500); }
       };
       try {
@@ -131,6 +133,16 @@ async function sendPicture(jpeg) {
 }
 
 // ---- The camera.
+// The laptop has the same buttons, for when the phone is on the ceiling. It's told how things are here.
+let now = { mode: 'off', text: '', cameras: [], camera: null };
+const tell = change => { now = { ...now, ...change }; send({ type: 'state', ...now, visible: document.visibilityState === 'visible', cameraAllowed: !!navigator.mediaDevices }); };
+
+function obey(order) {
+  if (order.what === 'start') start(now.cameras.some(c => c.id === order.camera) ? order.camera : undefined);
+  else if (order.what === 'stop') halt();
+  else if (order.what === 'test') test();
+}
+
 let stream = null, running = 0, lock = null, videoFrames = 0, sent = [], started = 0;
 
 async function awake() {
@@ -138,7 +150,8 @@ async function awake() {
 }
 document.addEventListener('visibilitychange', () => {
   note({ visible: document.visibilityState });
-  if (document.visibilityState === 'visible' && stream) awake();
+  tell();
+  if (document.visibilityState === 'visible' && now.mode !== 'off') awake();
 });
 
 function stop() {
@@ -149,28 +162,51 @@ function stop() {
   return ++running;
 }
 
+// The screen stays on, so that the laptop can start the camera again.
+function halt() {
+  stop();
+  video.srcObject = null;
+  $('outline').setAttribute('points', '');
+  say('Camera off. It can be started here or on the laptop.');
+  tell({ mode: 'ready', text: '' });
+}
+
+function trouble(text) {
+  say(text, 'bad');
+  tell({ mode: 'error', text });
+}
+
 async function start(deviceId) {
+  if (!navigator.mediaDevices) return trouble('The camera needs an https page.');
   const run = stop();
   say('Opening the camera…');
+  tell({ mode: 'opening', text: '' });
   const which = deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: 'environment' } };
   let opened;
   try {
     opened = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...which, width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 30 } } });
   } catch (e) {
     note({ camera: String(e) });
-    return say(`The camera didn't open: ${e.message || e.name}`, 'bad');
+    if (run === running) trouble(`The camera didn't open: ${e.message || e.name}`);
+    return;
   }
   if (run !== running) return opened.getTracks().forEach(t => t.stop());
   stream = opened;
   const track = stream.getVideoTracks()[0];
-  track.addEventListener('ended', () => { note({ ended: true }); if (run === running) { running++; say('The camera stopped. Tap Start camera.', 'bad'); } });
+  track.addEventListener('ended', () => { note({ ended: true }); if (run === running) { running++; trouble('The camera stopped. Start it again.'); } });
   video.srcObject = stream;
-  await video.play();
+  try { await video.play(); } catch (e) {
+    note({ play: String(e) });
+    if (run === running) trouble(`The camera picture didn't start: ${e.message || e.name}`);
+    return;
+  }
   await awake();
   const devices = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
   const settings = track.getSettings();
   $('cameras').replaceChildren(...devices.map(d => new Option(d.label || 'Camera', d.deviceId, false, d.deviceId === settings.deviceId)));
   $('cameras').hidden = devices.length < 2;
+  if (run !== running) return;
+  tell({ mode: 'on', text: '', cameras: devices.map(d => ({ id: d.deviceId, label: d.label || 'Camera' })), camera: settings.deviceId });
   note({ agent: navigator.userAgent, label: track.label, settings, capabilities: track.getCapabilities?.(), cameras: devices.map(d => d.label), wakeLock: !!lock });
   started = performance.now();
   if (video.requestVideoFrameCallback) {
@@ -189,6 +225,9 @@ async function start(deviceId) {
 // A made-up 4K picture about as big as a real one, to try the link without the camera.
 function test() {
   const run = stop();
+  video.srcObject = null;
+  awake();
+  tell({ mode: 'test', text: '' });
   note({ agent: navigator.userAgent, test: true, cameraAllowed: !!navigator.mediaDevices });
   const grain = document.createElement('canvas');
   grain.width = grain.height = 256;
@@ -256,6 +295,7 @@ function show(r, track, encode, trip) {
 
 $('go').onclick = () => start($('cameras').value || undefined);
 $('cameras').onchange = () => start($('cameras').value);
+$('stop').onclick = halt;
 $('test').onclick = test;
 $('reset').onclick = () => send({ type: 'reset' });
 $('save').onclick = () => send({ type: 'save' });
