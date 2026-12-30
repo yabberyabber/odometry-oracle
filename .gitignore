@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+# Pictures and recordings show private places.
+calibration/
+data/
+*.jpg
+*.jsonl
+*.wpilog
+lens.json
+link.json

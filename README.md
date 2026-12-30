@@ -1,8 +1,70 @@
-# Odometry oracle camera page
+# Odometry oracle
 
-The phone page of a tool that measures where a robot really went. Open it by scanning the QR code
-that the tool shows on a laptop: https://yabberyabber.github.io/odometry-oracle/
+Measures where a robot really went, with a ceiling camera and a board of AprilTags on the robot, to
+tune its odometry. It only reads from the robot. It has been
+tested against a robot simulator, not yet with a real robot.
 
-The page is here because browsers allow the camera only on `https` pages. It sends pictures straight to
-the laptop over WebRTC, on the local network. The laptop's address and password are in the part of the link
-after `#`, which browsers don't send to the website.
+    ./run.sh    # build, start, and print the address to open
+
+It needs Docker. Open the address on the computer and scan the QR code with the iPhone's camera app. Both must
+be on the same network, one that lets devices reach each other.
+
+- The QR code opens the camera page (`server/web/camera.html`), which has to come from an `https` site because
+  browsers allow the camera only there. It's published at
+  https://yabberyabber.github.io/odometry-oracle/ from this repo's `index.html`, a copy of that file. After
+  changing it, copy it there and push. A test checks that they match.
+- The code also holds this computer's address, a password and its key's fingerprint, in the part of the
+  link that isn't sent to the site. With those the phone connects straight to the computer, over WebRTC.
+  Pictures don't leave the network. `server/link.py` explains how.
+- Both pages have the same buttons. Before mounting the phone, tap **Start camera** on it once and allow access,
+  because only the phone can give that permission. After that, use the laptop's.
+- **Start measuring** is only on the laptop: nothing counts until then, so the phone can move while it's being mounted.
+- Treat the QR code as a password: whoever has it can send pictures. It stays valid over restarts, so
+  a mounted phone reconnects by itself. For a new one, delete `link.json` in the data volume and restart.
+- The code and pictures are shown only on this computer. `BIND=0.0.0.0` shows them to the whole network.
+- The `odometry-oracle-data` volume keeps `link.json`, `frames.jsonl` (one line per picture, and what the
+  phone reports about its camera) and saved pictures.
+
+## Comparing with the robot
+
+1. Enter the team number or address under **Robot's odometry**. The list shows every `Pose2d` and `Pose3d` that
+   the robot publishes, and the likeliest is
+   picked. Choose the one from wheels and gyro only, not one that includes vision.
+2. **Start measuring**, let the robot stand for 3 seconds, make one movement, let it stand for 3 seconds, and
+   **Stop measuring**. The board must stay in view.
+3. Begin with a slow spin of a full turn, which shows where the board sits on the robot. Then make straight, slow
+   runs in several directions. First nudge the robot in the direction of the run, because wheels that have to
+   turn at the start scrub.
+
+The difference is odometry minus camera. Take distances only from straight runs: a spin really finds the point that the
+robot pivots about, which can be a few cm from its middle.
+
+Each run is a folder in the data volume's `runs`: `run.json`, and `samples.jsonl` with every board position (as corners in
+pixels) and every odometry value, on one clock. The page also offers it for AdvantageScope, as
+`/Oracle/camera` and `/Oracle/odometry`.
+
+Agents can do all this but drive, over MCP:
+
+    claude mcp add --transport http odometry-oracle http://localhost:8461/mcp
+
+## Lens calibration
+
+Without it distances may be off by 3%. Save 20 or more pictures of the board all over the view, at several heights and tilts, then:
+
+    docker run --rm -v "$PWD:/w:ro" -v FOLDER_OF_PICTURES:/p:ro -v odometry-oracle-data:/data odometry-oracle:dev python /w/calibrate.py /p /data/lens.json
+
+## Development
+
+To try a changed page before publishing it, without the camera:
+
+    BIND=0.0.0.0 PAGE=http://<this computer's address>:8461/camera ./run.sh
+
+Tests:
+
+    printf 'FROM odometry-oracle:dev\nUSER root\nRUN pip install -q pytest\n' | docker build -q -t odometry-oracle:test -
+    docker run --rm -v "$PWD:/w:ro" -w /w odometry-oracle:test python -m pytest -q -p no:cacheprovider tests
+
+`tests/sim_check.py HOST` tries everything against the robot simulator, with drawn camera pictures. It's written for
+Team 973's 2027 robot code: another robot needs other topic names and joystick axes. To have an error to find, change the wheel
+radius in the simulated physics only, and give the error in percent as the second argument. The simulator
+crashes when the check's fake driver station disconnects, so restart it each time.

@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Odometry oracle</title>
+<style>
+  body { margin: 16px; background: #111; color: #eee; font: 16px/1.4 system-ui, sans-serif; }
+  #scan img { width: min(360px, 90vw); display: block; border-radius: 8px; } a { color: #7db4ff; }
+  main { display: flex; gap: 20px; align-items: flex-start; }
+  [hidden] { display: none !important; }
+  #side { flex: 0 0 400px; }
+  #right { flex: 1 1 auto; min-width: 0; } .see { position: relative; width: fit-content; max-width: 100%; }
+  #picture { display: block; max-width: 100%; max-height: calc(100vh - 32px); border-radius: 6px; }
+  @media (max-width: 760px) { main { flex-direction: column; } #side { flex: none; width: 100%; } #picture { max-height: 60vh; } }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
+  th { text-align: left; padding: 12px 0 3px; color: #9db; font-weight: 600; }
+  td { padding: 3px 0; border-bottom: 1px solid #2a2a2a; vertical-align: top; } td:first-child { color: #aaa; padding-right: 12px; } td:last-child { text-align: right; }
+  svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  polygon { fill: none; stroke: #3ddc84; stroke-width: 3; vector-effect: non-scaling-stroke; }
+  button, select { font: inherit; padding: 8px 14px; margin: 0 6px 8px 0; border: 0; border-radius: 8px; background: #333; color: #fff; }
+  button:disabled, select:disabled { opacity: .45; } #start { background: #0a66d8; }
+  #phone, #say { margin: 8px 0; } .bad { color: #ff9b9b; }
+  input { font: inherit; padding: 7px 10px; border: 1px solid #444; border-radius: 8px; background: #1b1b1b; color: #fff; box-sizing: border-box; }
+  #robot, #runs { margin: 14px 0; } #robot h2, #runs h2 { font-size: 16px; margin: 0 0 6px; }
+  #robot label { display: block; margin: 6px 0; font-size: 14px; color: #aaa; } #robot select { width: 100%; margin: 2px 0 0; } #address { width: 11em; margin-right: 6px; }
+  #note { width: 100%; margin: 0 0 8px; } #topicName { margin: 4px 0; font-size: 13px; color: #aaa; overflow-wrap: anywhere; } #robotSays { margin: 4px 0; font-size: 14px; }
+  #runs { max-width: 1100px; overflow-x: auto; } #runs td, #runs th { padding: 5px 14px 5px 0; text-align: left; } #runs td:last-child { text-align: left; } #runs .why { color: #ffce7a; font-size: 13px; }
+</style>
+<main><div id="side">
+<div id="scan"><p>Scan this with the iPhone's camera app. The phone has to be on the same Wi-Fi as this computer.</p><img src="/qr.svg" alt="QR code for the phone"><p><a id="link" href="#">Or open the same link here</a></p></div>
+<div id="controls">
+  <input id="note" maxlength="200" placeholder="Note for the next run, such as: forward 1.5 m, slow" aria-label="Note for the next run">
+  <button id="start" data-do="start">Start camera</button><button id="stop" data-do="stop">Stop camera</button><select id="cameras" aria-label="Camera" hidden></select>
+  <button id="measure">Start measuring</button><button id="save" data-do="save">Save picture</button><button id="test" data-do="test">Send test pictures</button>
+</div>
+<p id="phone" role="status"></p>
+<p id="session"></p>
+<p id="say">Waiting for the phone…</p>
+<div id="robot"><h2>Robot's odometry</h2>
+  <form id="where"><input id="address" placeholder="Team number or IP" aria-label="Team number or address"><button>Connect</button></form>
+  <p id="robotSays" role="status"></p>
+  <label id="topicLabel" hidden>Pose topic <select id="topic"></select></label>
+  <p id="topicName"></p>
+</div>
+<table id="stats"></table>
+</div>
+<div id="right"><div class="see"><img id="picture" alt="Latest picture from the phone" hidden><svg preserveAspectRatio="none"><polygon id="outline"/></svg></div>
+<div id="runs" hidden><h2>Runs</h2><p id="together"></p><table id="runTable"></table></div></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let last = 0, listed = '', notice = '', noticeUntil = 0;
+
+async function order(what, camera, more) {
+  try {
+    const answer = await fetch('/do', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ do: what, camera, ...more }) });
+    if (!answer.ok) throw new Error(await answer.text());
+    const { name } = await answer.json();
+    notice = what === 'save' ? (name ? `Saved as ${name}.` : 'No picture to save yet.') : what === 'measure' ? 'Measuring started.' : what === 'finish' ? 'Measuring stopped.' : 'Sent to the phone…';
+  } catch (e) { notice = e.message; }
+  noticeUntil = Date.now() + 2500;
+  $('phone').textContent = notice;
+}
+for (const b of document.querySelectorAll('[data-do]')) b.onclick = () => order(b.dataset.do, $('cameras').value || undefined);
+$('cameras').onchange = () => order('start', $('cameras').value);
+
+function all_(r) {
+  if (!r) return {};
+  if (!r.delta) return { 'Comparison': r.problems.join(' ') };
+  const way = p => `${p.distance_m.toFixed(3)} m, ${p.heading_change_deg.toFixed(2)}°`;
+  return { 'Camera': way(r.camera), 'Odometry': way(r.odometry), 'Odometry minus camera': `${signed(r.delta.distance_mm, 1)} mm, ${signed(r.delta.heading_deg, 2)}°` };
+}
+const fixed = (v, n = 0) => typeof v === 'number' ? v.toFixed(n) : '–';
+function stats(d) {
+  const r = d.last, p = r?.place, t = d.connected && d.phone?.track, s = t?.settings || {}, can = t?.can || {}, l = r?.delay, n = r?.noise, live = d.connected && r && Date.now() / 1000 - r.received < 5;
+  const about = l && (l.margin == null ? '' : ` ± ${Math.ceil(l.margin)}`);
+  const range = (c, unit = '') => c && typeof c === 'object' && 'max' in c ? `${+(+(c.min ?? 0)).toFixed(3)} to ${+(+c.max).toFixed(3)}${unit}` : null;
+  const groups = {
+    'Board (rough: straight from the picture)': {
+      'From the middle of the picture': p && `${fixed(Math.abs(p.right), 1)} mm ${p.right < 0 ? 'left' : 'right'}, ${fixed(Math.abs(p.up), 1)} mm ${p.up < 0 ? 'down' : 'up'}`,
+      'Heading, counterclockwise': p && `${fixed(p.heading, 2)}°`,
+      'Moved since Start measuring': p?.moved != null ? `${fixed(p.moved, 2)} mm, ${fixed(p.turned, 3)}°` : null,
+      'Random error of one picture (95%)': r?.found ? (n ? `± ${fixed(n.mm, 2)} mm, ± ${fixed(n.deg, 3)}°` : 'needs a still board') : null,
+      'Lens error': r?.found ? (d.lens ? 'about 0.3% of the distance' : 'unknown until calibrated') : null,
+      'Tags read, fit': r && `${r.tags} of 35` + (r.found ? `, ${fixed(r.fit_px, 2)} pixels` : ''),
+      'Area in view, at the board': p && `${fixed(p.view[0] / 1000, 2)} × ${fixed(p.view[1] / 1000, 2)} m`,
+    },
+    'This run so far': all_(d.so_far),
+    'Speed': {
+      'Pictures measured': live ? `${fixed(d.rate, 1)} per second` : null,
+      'Camera to position, total': live && l ? `${fixed(l.total)}${about} ms` : null,
+      'Make JPEG / send / measure': live && l ? `${fixed(l.encode)} / ${fixed(l.send)} / ${fixed(l.measure)} ms` : null,
+      'Counted from': live && l ? (l.from_camera ? 'when the camera took it' : 'when the page got it from the camera') : null,
+      'Picture size': r && `${r.width} × ${r.height}, ${fixed(r.bytes / 1e6, 1)} MB`,
+    },
+    'Phone': {
+      'Device': d.connected ? d.phone?.device : null,
+      'Camera': t && t.label,
+      'Camera is set to': t && `${s.width} × ${s.height}, ${fixed(s.frameRate)} per second`,
+      'Camera really gives': t && t.rate ? `${fixed(t.rate, 1)} per second` : null,
+      'Camera can do up to': can.width?.max ? `${can.width.max} × ${can.height?.max}, ${fixed(can.frameRate?.max)} per second` : null,
+      'Zoom': s.zoom != null ? `${fixed(s.zoom, 1)}×` + (range(can.zoom) ? ` (${range(can.zoom)})` : '') : null,
+      'Focus': s.focusMode || s.focusDistance != null ? [s.focusMode, s.focusDistance != null && `${fixed(s.focusDistance, 2)} m`].filter(Boolean).join(', ') : can.focusDistance?.min != null ? `closest ${fixed(can.focusDistance.min, 2)} m; mode not given` : null,
+      'Exposure': s.exposureTime != null ? `${fixed(s.exposureTime / 10, 1)} ms${s.iso ? `, ISO ${fixed(s.iso)}` : ''}${s.exposureMode ? `, ${s.exposureMode}` : ''}` : s.exposureMode || null,
+      'White balance': s.whiteBalanceMode || null,
+      'Screen kept on': t ? (t.awake ? 'yes' : 'no: it may lock') : null,
+    },
+  };
+  const rows = [];
+  for (const [title, group] of Object.entries(groups)) {
+    const known = Object.entries(group).filter(([, v]) => v);
+    if (!known.length) continue;
+    const head = document.createElement('tr'), th = document.createElement('th');
+    th.colSpan = 2; th.textContent = title; head.append(th); rows.push(head);
+    for (const pair of known) { const tr = document.createElement('tr'); tr.append(...pair.map(x => { const td = document.createElement('td'); td.textContent = x; return td; })); rows.push(tr); }
+  }
+  $('stats').replaceChildren(...rows);
+}
+
+let measuring = false;
+$('measure').onclick = async () => {
+  await order(measuring ? 'finish' : 'measure', undefined, { note: $('note').value });
+  if (measuring) { $('note').value = ''; listRuns(); }
+};
+$('where').onsubmit = e => { e.preventDefault(); order('robot', undefined, { address: $('address').value.trim() }); $('address').blur(); };
+$('topic').onchange = () => order('robot', undefined, { topic: $('topic').value });
+
+let shownTopics = '';
+function robot(r, busy) {
+  if (document.activeElement !== $('address')) $('address').value = r.address || '';
+  $('robotSays').className = r.address && !r.connected ? 'bad' : '';
+  $('robotSays').textContent = !r.address ? 'Not connected. Without it, only the camera is recorded.' : !r.connected ? r.error || 'Connecting…'
+    : !r.topics.length ? 'Connected, but the robot publishes no Pose2d or Pose3d.' : !r.topic ? 'Connected. Choose the odometry pose below.'
+    : !r.topic_exists ? `Connected, but the robot isn't publishing ${r.topic}.`
+    : r.pose ? `Connected. x ${r.pose.x_m.toFixed(3)} m, y ${r.pose.y_m.toFixed(3)} m, heading ${r.pose.heading_deg.toFixed(2)}°` : 'Connected. Waiting for the first pose…';
+  $('topicLabel').hidden = !r.topics.length; $('topicName').textContent = r.topic || '';
+  const key = JSON.stringify([r.topics, r.topic, r.topic_chosen_by]);
+  if (key !== shownTopics && document.activeElement !== $('topic')) {
+    shownTopics = key;
+    const guess = r.topic_chosen_by === 'guess';
+    $('topic').replaceChildren(...(r.topic && r.topic_exists ? [] : [new Option('Choose…', '')]),
+      ...r.topics.map(t => new Option(`${t.name} (${t.type})${guess && t.name === r.topic ? ', picked for you' : ''}`, t.name, false, t.name === r.topic)));
+  }
+  for (const e of [$('address'), $('where').querySelector('button'), $('topic')]) e.disabled = busy;
+}
+
+const signed = (v, n) => (v > 0 ? '+' : '') + v.toFixed(n);
+const cells = (kind, values) => { const tr = document.createElement('tr'); tr.append(...values.map(v => { const c = document.createElement(kind); c.append(v); return c; })); return tr; };
+async function listRuns() {
+  const { runs, together } = await (await fetch('/runs')).json();
+  $('runs').hidden = !runs.length;
+  const rows = [cells('th', ['Run', 'Note', 'Camera', 'Odometry', 'Odometry minus camera', 'Files'])];
+  for (const r of runs) {
+    const files = document.createElement('span');
+    for (const [name, label] of [['samples.jsonl', 'log'], ...(r.delta ? [['run.wpilog', 'AdvantageScope']] : [])]) {
+      const a = document.createElement('a'); a.href = `/runs/${r.run}/${name}`; a.textContent = label; files.append(a, ' ');
+    }
+    const way = p => `${p.distance_m.toFixed(3)} m, ${p.heading_change_deg.toFixed(2)}°`, d = r.delta;
+    rows.push(cells('td', [new Date(r.started * 1000).toLocaleTimeString(), r.note || '–', d ? way(r.camera) : '–', d ? way(r.odometry) : '–',
+      d ? `${signed(d.distance_mm, 1)} ± ${d.distance_margin_mm.toFixed(1)} mm${d.distance_percent == null ? '' : ` (${signed(d.distance_percent, 2)}%)`}, ${signed(d.heading_deg, 2)}°` : '–', files]));
+    if (r.problems.length) { const tr = cells('td', [r.problems.join(' ')]); tr.firstChild.colSpan = 6; tr.firstChild.className = 'why'; rows.push(tr); }
+  }
+  $('runTable').replaceChildren(...rows);
+  const t = together, more = v => `${Math.abs(v).toFixed(2)}% too ${v > 0 ? 'much' : 'little'}`;
+  $('together').textContent = [t.distance && `Over ${t.straight_runs} straight runs, the odometry claims ${more(t.distance.percent)} distance.`, t.heading && `Over ${t.spin_runs} spins, it claims ${more(t.heading.percent)} turning.`].filter(Boolean).join(' ');
+}
+listRuns();
+function measured(m, live) {
+  measuring = !!m?.on;
+  $('measure').textContent = measuring ? 'Stop measuring' : 'Start measuring';
+  $('measure').disabled = !measuring && !live;
+  if (!m) return $('session').textContent = live ? 'Not measuring. Once the phone is mounted and still, press Start measuring.' : '';
+  const s = m.steady, time = `${Math.floor(m.seconds / 60)} min ${Math.floor(m.seconds % 60)} s`;
+  $('session').textContent = `${m.on ? 'Measuring for' : 'Last measurement:'} ${time}, board found in ${m.found} of ${m.pictures} pictures`
+    + (m.turned ? '. The picture turned during it, so it is spoilt: lock the rotation on the phone and start again.'
+      : s ? `. Position spread: typical ${s.spread_mm.toFixed(2)} mm, worst ${s.worst_mm.toFixed(2)} mm, drift ${s.drift_mm.toFixed(2)} mm, heading ${s.heading_deg.toFixed(3)}°` : '');
+}
+
+function controls(connected, phone) {
+  const mode = connected && phone ? phone.mode : null, live = mode === 'on' || mode === 'test' || mode === 'opening';
+  $('start').disabled = !mode || !phone.cameraAllowed || !phone.visible;
+  $('start').textContent = mode === 'on' ? 'Restart camera' : 'Start camera';
+  $('stop').disabled = !live;
+  $('stop').textContent = mode === 'test' ? 'Stop test pictures' : 'Stop camera';
+  $('test').disabled = !mode || !phone.visible;
+  $('cameras').disabled = $('start').disabled;
+  const cameras = phone?.cameras || [], list = JSON.stringify([cameras, phone?.camera]);
+  if (list !== listed) {
+    listed = list;
+    $('cameras').replaceChildren(...cameras.map(c => new Option(c.label, c.id, false, c.id === phone.camera)));
+    $('cameras').hidden = cameras.length < 2;
+  }
+  const text = !connected ? '' : !phone ? 'The phone has an older version of the page. Reload it there.'
+    : !phone.visible ? 'The page on the phone is in the background or its screen is off. Open it there.'
+    : { off: 'Before mounting the phone, tap Start camera on it once and allow access. After that, use the buttons here.', ready: 'Camera off.', on: 'Camera on.', test: 'Sending test pictures.',
+        opening: 'Opening the camera… If this takes long, the phone is asking for permission.' }[mode] || phone.text;
+  $('phone').className = mode === 'error' || (connected && !phone?.visible) ? 'bad' : '';
+  $('phone').textContent = Date.now() < noticeUntil ? notice : text;
+}
+
+async function look() {
+  try {
+    const all = await (await fetch('/status')).json(), { connected, phone, link, session, last: r } = all;
+    $('scan').hidden = connected; $('link').href = link; controls(connected, phone); measured(session, connected && phone?.mode === 'on'); robot(all.robot, !!all.run); stats(all);
+    if (!r) $('say').textContent = connected ? 'Phone connected. No picture yet.' : 'Waiting for the phone…';
+    else {
+      const age = Date.now() / 1000 - r.received, s = r.steady;
+      $('say').textContent = (connected ? '' : 'Phone not connected. Last picture: ') + (r.found ? 'Board found' : r.tags ? `Only ${r.tags} tags readable` : 'Board not in view') + (s ? `, wander ${s.spread_mm.toFixed(2)} mm over the last ${s.frames} pictures` : '') + (age > 5 ? `, ${Math.round(age)} s ago` : '');
+      if (r.received !== last) {
+        last = r.received;
+        $('picture').src = '/small.jpg?' + last; $('picture').hidden = false;
+        $('outline').parentNode.setAttribute('viewBox', `0 0 ${r.width} ${r.height}`);
+        $('outline').setAttribute('points', r.found ? r.outline.map(p => p.join()).join(' ') : '');
+      }
+    }
+  } catch (e) { $('say').textContent = 'The server is not answering.'; }
+  setTimeout(look, 400);
+}
+look();
+</script>
+</html>
