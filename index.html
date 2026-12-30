@@ -67,18 +67,21 @@ async function connect(sdp) {
       pipe.onmessage = e => {
         const m = JSON.parse(e.data);
         heard = Date.now();
+        if (m.type === 'pong') compare(m);
         if (m.type === 'welcome') {
           clearTimeout(late);
           channel = pipe;
           say(`Connected to the laptop at ${code.get('a')}.`, 'good', 'link');
           pending.splice(0).forEach(send);
           tell();
+          clocks = [];
+          for (let i = 0; i < 5; i++) setTimeout(() => pipe.readyState === 'open' && ping(pipe), i * 100);
           // After a restart the laptop still answers the browser's own checks, so ask over the channel.
           beat = setInterval(() => {
             if (pipe.bufferedAmount < queued) heard = Date.now();
             queued = pipe.bufferedAmount;
             if (Date.now() - heard > 8000) fail(new Error('the laptop went quiet'));
-            else if (pipe.readyState === 'open') pipe.send('{"type":"ping"}');
+            else if (pipe.readyState === 'open') { ping(pipe); tell(); }
           }, 2000);
         } else if (m.type === 'result' && waiting?.id === m.id) waiting.done(m);
         else if (m.type === 'do') obey(m);
@@ -107,6 +110,18 @@ async function stayConnected() {
   }
 }
 
+// The laptop's clock minus this phone's, from the quickest of the latest pings: it can be wrong by at
+// most half the time that ping took.
+let clocks = [];
+const ping = pipe => pipe.send(JSON.stringify({ type: 'ping', sent: performance.now() }));
+function compare({ sent, time }) {
+  if (typeof sent !== 'number') return;
+  const back = performance.now();
+  clocks.push({ ahead: time * 1000 - (sent + back) / 2, margin: (back - sent) / 2 });
+  clocks = clocks.slice(-60);
+}
+const clock = () => clocks.reduce((a, b) => a && a.margin <= b.margin ? a : b, null);
+
 const send = m => channel?.send(JSON.stringify(m));
 const note = data => { const m = { type: 'note', data }; if (channel) send(m); else if (pending.length < 50) pending.push(m); };
 addEventListener('error', e => note({ error: e.message, line: e.lineno }));
@@ -114,14 +129,14 @@ addEventListener('unhandledrejection', e => note({ error: String(e.reason) }));
 addEventListener('hashchange', () => location.reload());
 
 let count = 0;
-async function sendPicture(jpeg) {
+async function sendPicture(jpeg, about) {
   const pipe = channel, id = ++count, data = await jpeg.arrayBuffer();
   if (!pipe || pipe !== channel) throw new Error('not connected');
   const answer = new Promise((done, fail) => { waiting = { id, done, fail }; });
   answer.catch(() => {});
   const late = setTimeout(() => waiting?.id === id && waiting.fail(new Error('no answer in 30 s')), 30000);
   try {
-    pipe.send(JSON.stringify({ type: 'frame', id, size: data.byteLength }));
+    pipe.send(JSON.stringify({ type: 'frame', id, size: data.byteLength, ...about }));
     for (let at = 0; at < data.byteLength; at += 65536) {
       if (pipe.bufferedAmount > 1024 * 1024) await Promise.race([new Promise(r => pipe.addEventListener('bufferedamountlow', r, { once: true })), answer]);
       pipe.send(data.slice(at, at + 65536));
@@ -135,7 +150,20 @@ async function sendPicture(jpeg) {
 // ---- The camera.
 // The laptop has the same buttons, for when the phone is on the ceiling. It's told how things are here.
 let now = { mode: 'off', text: '', cameras: [], camera: null };
-const tell = change => { now = { ...now, ...change }; send({ type: 'state', ...now, visible: document.visibilityState === 'visible', cameraAllowed: !!navigator.mediaDevices }); };
+const tell = change => { now = { ...now, ...change }; send({ type: 'state', ...now, device: device(), track: details(), visible: document.visibilityState === 'visible', cameraAllowed: !!navigator.mediaDevices }); };
+
+// Whatever this browser will say about the phone and its camera: they differ a lot.
+function device() {
+  const a = navigator.userAgent, phone = /iPhone|iPad/.exec(a)?.[0] || /Android[^;]*; ([^;)]+)/.exec(a)?.[1] || navigator.userAgentData?.platform || navigator.platform;
+  const [, name, version] = /(EdgA?|Firefox|FxiOS|CriOS|Chrome)\/([\d.]+)/.exec(a) || [null, 'Safari', /Version\/([\d.]+)/.exec(a)?.[1] || ''];
+  return `${phone}, ${{ CriOS: 'Chrome', FxiOS: 'Firefox', EdgA: 'Edge', Edg: 'Edge' }[name] || name} ${version}`;
+}
+function details() {
+  const track = stream?.getVideoTracks()[0];
+  if (!track) return null;
+  const seconds = (performance.now() - started) / 1000;
+  return { label: track.label, settings: track.getSettings(), can: track.getCapabilities?.() || {}, rate: seconds > 2 && videoFrames ? videoFrames / seconds : null, awake: !!lock && !lock.released };
+}
 
 function obey(order) {
   if (order.what === 'start') start(now.cameras.some(c => c.id === order.camera) ? order.camera : undefined);
@@ -143,7 +171,7 @@ function obey(order) {
   else if (order.what === 'test') test();
 }
 
-let stream = null, running = 0, lock = null, videoFrames = 0, sent = [], started = 0;
+let stream = null, shot = null, running = 0, lock = null, videoFrames = 0, sent = [], started = 0;
 
 async function awake() {
   try { lock = await navigator.wakeLock.request('screen'); } catch (e) { note({ wakeLock: String(e) }); }
@@ -158,7 +186,7 @@ function stop() {
   stream?.getTracks().forEach(t => t.stop());
   stream = null;
   send({ type: 'reset' });
-  videoFrames = 0; sent = []; started = performance.now();
+  videoFrames = 0; shot = null; sent = []; started = performance.now();
   return ++running;
 }
 
@@ -210,7 +238,7 @@ async function start(deviceId) {
   note({ agent: navigator.userAgent, label: track.label, settings, capabilities: track.getCapabilities?.(), cameras: devices.map(d => d.label), wakeLock: !!lock });
   started = performance.now();
   if (video.requestVideoFrameCallback) {
-    const tick = () => { if (run === running) { videoFrames++; video.requestVideoFrameCallback(tick); } };
+    const tick = (_, about) => { if (run === running) { videoFrames++; shot = about?.captureTime ?? null; video.requestVideoFrameCallback(tick); } };
     video.requestVideoFrameCallback(tick);
   }
   $('go').textContent = 'Restart camera';
@@ -252,9 +280,12 @@ async function loop(run, draw, track) {
       if (!channel || document.visibilityState !== 'visible') { if (!channel) say('Waiting for the link to the laptop…'); await wait(200); continue; }
       const t0 = performance.now();
       if (!draw(canvas)) { await wait(200); continue; }
+      // Some browsers say when the camera took the picture. Otherwise count from here.
+      const known = track && shot !== null && t0 - shot >= 0 && t0 - shot < 1000, taken = known ? shot : t0;
       const jpeg = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.92));
       if (!jpeg) throw new Error('could not make a JPEG');
-      const t1 = performance.now(), result = await sendPicture(jpeg), t2 = performance.now();
+      const t1 = performance.now(), by = clock(),
+        result = await sendPicture(jpeg, by && { taken: (taken + by.ahead) / 1000, encode: t1 - taken, margin: by.margin, from_camera: known }), t2 = performance.now();
       if (run !== running) return;
       sent.push(t2); sent = sent.filter(t => t > t2 - 10000);
       show(result, track, t1 - t0, t2 - t1);
